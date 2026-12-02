@@ -227,7 +227,7 @@ def parse_mod_page(session, mod: Mod, base_url: str) -> Mod:
     brand_a = next((a for a in soup.find_all("a", href=re.compile(r"/fs22/(brands|marcas|marken)/"))
                     if not a.find_parent(["nav", "header", "footer"])), None)
     if brand_a:
-        mod.brand = _clean(brand_a.get_text()) or None
+        mod.brand = re.sub(r"^[\d\s.,]+mods?\s+", "", _clean(brand_a.get_text()), flags=re.I) or None
 
     # Autor ("Published by X" / link de perfil)
     prof = next((a for a in soup.find_all("a", href=re.compile(r"/(en|pt|es|de|fr)/profile/"))
