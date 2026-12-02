@@ -160,6 +160,7 @@ CAT_RE = re.compile(r"/fs22/(?:categories|categorias|kategorien|kategorii|catego
 
 def _add_cat(mod: Mod, name: str, href: str) -> None:
     name = _clean(name)
+    name = re.sub(r"^[\d\s.,]+mods?\s+", "", name, flags=re.I)  # tira o contador "1 348 mods"
     path = urlparse(href).path.rstrip("/")
     if name and CAT_RE.search(path) and path not in mod.category_slugs:
         mod.categories.append(name)
