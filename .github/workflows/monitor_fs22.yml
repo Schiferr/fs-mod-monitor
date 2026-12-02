@@ -1,0 +1,58 @@
+name: Monitor FS22 (KingMods -> Discord)
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'   # a cada 15 min (o GitHub pode atrasar alguns minutos em horários de pico)
+  workflow_dispatch:          # botão "Run workflow" para teste manual
+    inputs:
+      dry_run:
+        description: 'Só simular (não envia nada ao Discord)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write             # necessário para o commit do posted_mods.json
+
+concurrency:                  # nunca roda duas execuções ao mesmo tempo (evita posts duplicados)
+  group: monitor-fs22
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Baixar repositório
+        uses: actions/checkout@v4
+
+      - name: Instalar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Instalar dependências
+        run: pip install -r requirements.txt
+
+      - name: Rodar monitor
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+        run: python main.py
+
+      - name: Salvar histórico (posted_mods.json)
+        if: always()          # salva mesmo se o script falhar no meio
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet -- posted_mods.json; then
+            echo "Nenhuma mudança no histórico."
+            exit 0
+          fi
+          git add posted_mods.json
+          git commit -m "chore: atualiza posted_mods.json [skip ci]"
+          for i in 1 2 3; do
+            git pull --rebase --autostash && git push && exit 0
+            sleep 5
+          done
+          echo "Falha ao fazer push do histórico" && exit 1
