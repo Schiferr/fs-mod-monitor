@@ -1,0 +1,111 @@
+{
+  "_LEIA_ME": [
+    "=====================================================================",
+    " CONFIGURAÇÃO DO MONITOR DE MODS FS22 (KingMods -> Discord)",
+    "=====================================================================",
+    " JSON não aceita comentários, por isso as explicações ficam em chaves",
+    " que começam com '_' (o script ignora essas chaves).",
+    "",
+    " PARA O NOVO RESPONSÁVEL PELO REPOSITÓRIO:",
+    "  1) Troque cada \"COLE_O_ID_AQUI\" pelo ID do canal no Discord",
+    "     (Discord > Configurações > Avançado > Modo desenvolvedor ligado,",
+    "      depois clique com o botão direito no canal > Copiar ID).",
+    "  2) O token do bot NÃO fica aqui. Ele fica em GitHub > Settings >",
+    "     Secrets and variables > Actions > DISCORD_BOT_TOKEN.",
+    "  3) Para mudar para qual canal uma categoria vai, edite as listas",
+    "     de 'palavras_chave' em 'roteamento'. A PRIMEIRA regra que bater",
+    "     vence, então regras mais específicas ficam em cima.",
+    "====================================================================="
+  ],
+
+  "_canais_info": "[DISCORD OFICIAL] Para usar, renomeie este arquivo para config.json. Nome interno do canal -> ID do canal no Discord. Os nomes internos são usados em 'roteamento' logo abaixo.",
+  "canais": {
+    "tratores":          "1262478121852997704",
+    "colheitadeiras":    "1262478758812581950",
+    "barra-de-corte":    "1432130697237102623",
+    "forrageiras":       "1440718237099884544",
+    "plantadeiras":      "1262479351811674155",
+    "implementos":       "1262480480075386960",
+    "tec-fertilizantes": "1262480368976527542",
+    "tec-calcario":      "1435972727457710142",
+    "pa-carregadeira":   "1432129559087681606",
+    "caminhoes":         "1262479956085313547",
+    "reboques":          "1262479479700328592",
+    "bazucas":           "1435983795168743484",
+    "carros":            "1262479090544541767",
+    "fabricas":          "1275911866987577365",
+    "mapas":             "1262479679907172433",
+    "pack-de-mods":      "1417139069909205142",
+    "outros-mods-fs22":  "1435970250389585970"
+  },
+
+  "_canal_padrao_info": "Para onde vai um mod cuja categoria não bateu com nenhuma regra. Também recebe os alertas de erro do scraper.",
+  "canal_padrao": "outros-mods-fs22",
+  "canal_alertas": "outros-mods-fs22",
+
+  "_canal_packs_info": "Mods vindos da seção de Packs FS22 (ou com 'pack' na categoria/URL) vão para este canal, antes de qualquer outra regra.",
+  "canal_packs": "pack-de-mods",
+
+  "_roteamento_info": [
+    "Cada regra compara as 'palavras_chave' com a categoria do site E com o link da categoria (slug).",
+    "A comparação ignora maiúsculas e acentos. A primeira regra que bater é usada.",
+    "Plural é aceito automaticamente ('tractor' também pega 'Tractors'). Hífen e barra viram espaço.",
+    "Ordem importa: 'forage harvester' precisa vir antes de 'harvester'; 'lime' antes de 'fertilizer'; 'trailer' antes de 'loader'."
+  ],
+  "roteamento": [
+    { "canal": "forrageiras",       "palavras_chave": ["forage harvester", "forage wagon", "forrageira", "ensiladeira"] },
+    { "canal": "barra-de-corte",    "palavras_chave": ["cutter", "header", "barra de corte", "plataforma de corte"] },
+    { "canal": "colheitadeiras",    "palavras_chave": ["harvester", "combine", "colheitadeira", "colhedora"] },
+    { "canal": "tratores",          "palavras_chave": ["tractor", "trator", "tratore"] },
+    { "canal": "plantadeiras",      "palavras_chave": ["seeder", "planter", "plantadeira", "semeadora", "sowing machine"] },
+    { "canal": "tec-calcario",      "palavras_chave": ["lime", "lime spreader", "calcario"] },
+    { "canal": "tec-fertilizantes", "palavras_chave": ["sprayer", "fertilizer", "fertilizer spreader", "pulverizador", "fertilizante", "adubadora"] },
+    { "canal": "bazucas",           "palavras_chave": ["auger", "auger wagon", "overloading", "bazuca"] },
+    { "canal": "reboques",          "palavras_chave": ["trailer", "low loader", "tipper", "reboque", "carreta"] },
+    { "canal": "pa-carregadeira",   "palavras_chave": ["wheel loader", "telehandler", "front loader", "loader", "excavator", "pa carregadeira", "manipulador"] },
+    { "canal": "caminhoes",         "palavras_chave": ["truck", "lorry", "caminhao", "caminhoe"] },
+    { "canal": "carros",            "palavras_chave": ["car", "pickup", "pick up", "suv", "carro"] },
+    { "canal": "mapas",             "palavras_chave": ["map", "mapa"] },
+    { "canal": "fabricas",          "palavras_chave": ["production", "placeable", "factory", "building", "fabrica", "producao"] },
+    { "canal": "implementos",       "palavras_chave": ["cultivator", "plow", "plough", "mower", "tedder", "windrower", "baler", "slurry", "manure", "harrow", "subsoiler", "roller", "mulcher", "field work", "implement", "arado", "grade"] }
+  ],
+
+  "_kingmods_info": "Páginas monitoradas. 'eh_pack': true faz tudo dessa página ir para o canal de packs.",
+  "kingmods": {
+    "base_url": "https://www.kingmods.net",
+    "paginas_monitoradas": [
+      { "url": "https://www.kingmods.net/en/fs22/new-mods", "eh_pack": false },
+      { "url": "https://www.kingmods.net/en/fs22/packs",    "eh_pack": true  }
+    ],
+    "_padrao_link_mod_info": "Regex que identifica o link de um mod/pack na listagem. O 1º grupo é o ID numérico usado para evitar duplicados.",
+    "padrao_link_mod": "/fs22/(?:mods|packs)/(\\d+)/[^/?#]+"
+  },
+
+  "_hosts_externos_info": "Se o download cair em um destes domínios, o card mostra o aviso de hospedagem externa.",
+  "hosts_externos": [
+    "sharemods.com", "modsfire.com", "mediafire.com", "mega.nz", "drive.google.com",
+    "dropbox.com", "modsbase.com", "filefactory.com", "workupload.com", "1fichier.com"
+  ],
+
+  "_limites_info": [
+    "max_mods_por_execucao: evita flood se o site publicar muitos mods de uma vez.",
+    "tamanho_max_verificacao_mb: até esse tamanho o .zip é baixado e aberto para procurar o modDesc.xml; acima disso só lemos o tamanho.",
+    "primeira_execucao_so_registrar: na 1ª execução (posted_mods.json vazio) apenas marca os mods atuais como já vistos, sem postar nada.",
+    "intervalo_alerta_horas: tempo mínimo entre dois alertas de erro, para não spammar a cada 15 minutos."
+  ],
+  "limites": {
+    "max_mods_por_execucao": 15,
+    "max_registros_historico": 500,
+    "tamanho_max_verificacao_mb": 60,
+    "primeira_execucao_so_registrar": true,
+    "intervalo_alerta_horas": 6,
+    "pausa_entre_mods_segundos": 2
+  },
+
+  "_visual_info": "Cor da barra lateral do embed (decimal). 0x2ECC71 = 3066993 (verde).",
+  "visual": {
+    "cor_embed": 3066993,
+    "cor_embed_aviso": 15105570,
+    "rodape": "Monitor FS22 • KingMods"
+  }
+}
