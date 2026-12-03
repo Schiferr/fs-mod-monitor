@@ -18,6 +18,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import random
 import re
 import sys
 import time
@@ -76,11 +77,26 @@ def load_state() -> dict:
         data = {"posted": data}
     data.setdefault("posted", [])
     data.setdefault("last_alert", 0)
+    data.setdefault("last_post", 0)       # epoch do último mod postado
+    data.setdefault("last_heartbeat", 0)  # epoch do último aviso "sem mods novos"
     return data
 
 
+def _state_core(state: dict) -> str:
+    return json.dumps({k: v for k, v in state.items() if k != "updated_at"}, sort_keys=True)
+
+
 def save_state(state: dict, limit: int) -> None:
+    """Só regrava o arquivo se algo mudou — assim o Actions não faz commit a cada 15 min à toa."""
     state["posted"] = state["posted"][-limit:]
+    if STATE_FILE.exists():
+        try:
+            old = json.loads(STATE_FILE.read_text(encoding="utf-8") or "{}")
+            if isinstance(old, dict) and _state_core(old) == _state_core(state):
+                log("Histórico sem mudanças — nada a salvar.")
+                return
+        except json.JSONDecodeError:
+            pass
     state["updated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     STATE_FILE.write_text(json.dumps(state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
@@ -470,6 +486,53 @@ def send_alert(token: str, cfg: dict, state: dict, error: str) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# Aviso para a staff quando não há mods novos
+# --------------------------------------------------------------------------- #
+AVISOS_SEM_MODS = [
+    "Oi, pessoal! Dei uma passada no KingMods agora e não saiu nenhum mod novo de FS22 {periodo}, "
+    "por isso não postei nada. Tá tudo rodando certinho — assim que aparecer algo eu mando. 👍",
+    "Só pra vocês ficarem sabendo: nada de mod novo de FS22 no KingMods {periodo}. "
+    "Sigo de olho e posto assim que publicarem alguma coisa. 🚜",
+    "Tudo tranquilo por aqui! Conferi o KingMods e não teve mod novo de FS22 {periodo}, "
+    "então nenhum post foi feito. Continuo verificando a cada 15 minutos. ✅",
+    "Dia calmo no KingMods: nenhum mod novo de FS22 {periodo}. O monitor tá funcionando normal, "
+    "é só que ninguém publicou nada mesmo. 😄",
+]
+
+
+def _periodo(desde: float) -> str:
+    horas = (time.time() - desde) / 3600
+    if horas < 1.5:
+        return "na última hora"
+    if horas < 36:
+        return f"nas últimas {round(horas)} horas"
+    return f"nos últimos {round(horas / 24)} dias"
+
+
+def maybe_heartbeat(token: str, cfg: dict, state: dict) -> None:
+    """Manda um aviso amigável no canal da staff se ficou muito tempo sem mod novo."""
+    hb = cfg.get("aviso_staff") or {}
+    if not hb.get("ativo"):
+        return
+    cid = str(hb.get("canal_id", "")).strip()
+    if not cid.isdigit():
+        log("Aviso para a staff ativo, mas 'aviso_staff.canal_id' não está configurado.")
+        return
+    now = time.time()
+    if not state.get("last_post") and not state.get("last_heartbeat"):
+        state["last_heartbeat"] = now  # 1ª vez com esta versão: começa a contar a partir de agora
+        return
+    ultimo = max(state.get("last_post", 0), state.get("last_heartbeat", 0))
+    if now - ultimo < float(hb.get("intervalo_horas", 6)) * 3600:
+        return
+    desde = state.get("last_post") or state.get("last_heartbeat")
+    texto = random.choice(AVISOS_SEM_MODS).format(periodo=_periodo(desde))
+    if discord_post(token, cid, {"content": texto, "allowed_mentions": {"parse": []}}):
+        state["last_heartbeat"] = now
+        log("Aviso de 'sem mods novos' enviado para a staff.")
+
+
+# --------------------------------------------------------------------------- #
 # Main
 # --------------------------------------------------------------------------- #
 def main() -> int:
@@ -516,6 +579,7 @@ def main() -> int:
         state["posted"].extend(m.mod_id for m in list(reversed(new))[:skipped])
 
     errors = 0
+    sent = 0
     for mod in batch:
         try:
             parse_mod_page(session, mod, cfg["kingmods"]["base_url"])
@@ -527,6 +591,7 @@ def main() -> int:
             log(f"→ {mod.title!r} | cat={mod.categories} | canal={ch_name} | {check.status}")
             if discord_post(token, cid, {"embeds": [build_embed(mod, ch_name, check, cfg)]}):
                 state["posted"].append(mod.mod_id)
+                sent += 1
             else:
                 errors += 1
         except Exception as e:
@@ -536,6 +601,11 @@ def main() -> int:
 
     if batch and errors == len(batch):
         send_alert(token, cfg, state, f"Todos os {errors} mods falharam nesta execução. Veja o log do Actions.")
+
+    if sent:
+        state["last_post"] = time.time()
+    elif not batch:
+        maybe_heartbeat(token, cfg, state)
 
     save_state(state, limits["max_registros_historico"])
     log(f"Concluído: {len(batch) - errors} enviado(s), {errors} erro(s).")
