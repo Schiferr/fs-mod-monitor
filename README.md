@@ -59,6 +59,29 @@ Hoje o `config.json` aponta para o servidor de teste e posta até 5 mods já na 
 
 > O GitHub pode atrasar execuções agendadas em horários de pico (é normal ver intervalos de 15 a 25 min). Em repositórios públicos, o agendamento é pausado após 60 dias sem atividade, mas os commits automáticos do `posted_mods.json` normalmente evitam isso.
 
+## 3.1 Disparo externo (cron-job.org)
+
+O agendador do GitHub (`schedule`) atrasa muito ou simplesmente não dispara em alguns repositórios. Por isso o disparo principal vem de fora:
+
+1. GitHub → **Settings (da conta) → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**
+   - *Repository access*: **Only select repositories** → `fs-mod-monitor`
+   - *Permissions → Actions*: **Read and write** · Validade: 1 ano (anote para renovar)
+2. Em <https://cron-job.org> → **Create cronjob**:
+   - URL: `https://api.github.com/repos/Schiferr/fs-mod-monitor/actions/workflows/monitor_fs22.yml/dispatches`
+   - Schedule: a cada 15 minutos
+   - *Advanced* → Method **POST**, body `{"ref":"main"}`, headers:
+     - `Authorization: Bearer <token>`
+     - `Accept: application/vnd.github+json`
+     - `Content-Type: application/json`
+   - Resposta esperada: **204**.
+3. O cron do próprio workflow fica 1x por hora, só como reserva. O `concurrency` evita execuções em paralelo.
+
+## 3.2 Aviso para a staff
+
+Se o bot passar `intervalo_horas` (padrão 6 h) sem achar mod novo, ele manda uma mensagem curta e amigável no canal da staff dizendo que está tudo funcionando e que nada foi postado porque não saiu mod novo. Configure o ID em `"aviso_staff" → "canal_id"` no `config.json` (`"ativo": false` desliga).
+
+O `posted_mods.json` agora só é regravado (e commitado) quando algo muda, então o histórico de commits não enche mais a cada execução.
+
 ## 4. Como funciona o roteamento
 
 O script lê a categoria do mod no site (ex.: `Harvesters › Cutters`) e percorre as regras de `"roteamento"` no `config.json` **de cima para baixo**. A primeira regra com uma palavra-chave que bater define o canal.
