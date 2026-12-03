@@ -2,7 +2,7 @@ name: Monitor FS22 (KingMods -> Discord)
 
 on:
   schedule:
-    - cron: '*/15 * * * *'   # a cada 15 min (o GitHub pode atrasar alguns minutos em horários de pico)
+    - cron: '7,22,37,52 * * * *'   # a cada 15 min, fora dos minutos cheios (:00/:15/:30/:45 são os mais congestionados no GitHub)
   workflow_dispatch:          # botão "Run workflow" para teste manual
     inputs:
       dry_run:
