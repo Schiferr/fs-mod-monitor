@@ -102,6 +102,18 @@
     "pausa_entre_mods_segundos": 2
   },
 
+  "_aviso_staff_info": [
+    "Quando o bot passa um tempo sem achar mod novo, manda uma mensagem amigável no canal da staff,",
+    "só para avisar que está tudo funcionando e que não houve post porque não saiu nada novo.",
+    "canal_id: ID do canal da staff (botão direito no canal > Copiar ID).",
+    "intervalo_horas: tempo sem mods novos até mandar o aviso (e entre um aviso e outro)."
+  ],
+  "aviso_staff": {
+    "ativo": true,
+    "canal_id": "COLE_O_ID_AQUI",
+    "intervalo_horas": 6
+  },
+
   "_visual_info": "Cor da barra lateral do embed (decimal). 0x2ECC71 = 3066993 (verde).",
   "visual": {
     "cor_embed": 3066993,
