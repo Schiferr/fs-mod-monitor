@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Monitor de novos mods FS22 do KingMods -> canais do Discord.
+Monitor de novos mods FS22 e FS25 do KingMods -> canais do Discord.
 
 Roda uma vez e termina (feito para o GitHub Actions a cada 15 min):
   1. Lê config.json e posted_mods.json
-  2. Raspa as páginas de "novos mods" e "packs" do FS22 no KingMods
+  2. Para cada jogo em "jogos" (FS22, FS25...), raspa as páginas de "novos mods" e "packs"
   3. Para cada mod ainda não postado: abre a página, extrai os dados,
      verifica o download, escolhe o canal e envia um embed via API REST
   4. Salva posted_mods.json (o workflow faz commit/push depois)
@@ -130,6 +130,7 @@ def get_html(session: requests.Session, url: str) -> BeautifulSoup:
 class Mod:
     mod_id: str
     url: str
+    game: dict = field(default_factory=dict, repr=False)
     from_packs: bool = False
     title: str = ""
     image: str | None = None
@@ -141,12 +142,17 @@ class Mod:
     download_url: str | None = None
 
 
-def list_mods(session, cfg: dict) -> list[Mod]:
-    """Coleta os links de mods das páginas monitoradas (mais novos primeiro)."""
-    pattern = re.compile(cfg["kingmods"]["padrao_link_mod"])
+def state_key(game: dict, mod_id: str) -> str:
+    """Chave no histórico: 'fs22:85344', 'fs25:4311' (IDs de packs se repetem entre jogos)."""
+    return f"{game['id']}:{mod_id}"
+
+
+def list_mods(session, cfg: dict, game: dict) -> list[Mod]:
+    """Coleta os links de mods das páginas monitoradas de um jogo (mais novos primeiro)."""
+    pattern = re.compile(rf"/{re.escape(game['id'])}/(?:mods|packs)/(\d+)/[^/?#]+")
     base = cfg["kingmods"]["base_url"]
     found: dict[str, Mod] = {}
-    for page in cfg["kingmods"]["paginas_monitoradas"]:
+    for page in game["paginas_monitoradas"]:
         soup = get_html(session, page["url"])
         count = 0
         for a in soup.find_all("a", href=True):
@@ -160,7 +166,7 @@ def list_mods(session, cfg: dict) -> list[Mod]:
             mod_id = m.group(1)
             if mod_id in found:
                 continue
-            found[mod_id] = Mod(mod_id=mod_id, url=urljoin(base, href),
+            found[mod_id] = Mod(mod_id=mod_id, url=urljoin(base, href), game=game,
                                 from_packs=bool(page.get("eh_pack")) or "/packs/" in href)
             count += 1
         log(f"{count} mods encontrados em {page['url']}")
@@ -171,7 +177,7 @@ def _clean(text: str | None) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
 
 
-CAT_RE = re.compile(r"/fs22/(?:categories|categorias|kategorien|kategorii|categorie)/[^?#]+")
+CAT_RE = re.compile(r"/fs\d+/(?:categories|categorias|kategorien|kategorii|categorie)/[^?#]+")
 
 
 def _add_cat(mod: Mod, name: str, href: str) -> None:
@@ -240,7 +246,7 @@ def parse_mod_page(session, mod: Mod, base_url: str) -> Mod:
     _extract_categories(soup, mod)
 
     # Marca
-    brand_a = next((a for a in soup.find_all("a", href=re.compile(r"/fs22/(brands|marcas|marken)/"))
+    brand_a = next((a for a in soup.find_all("a", href=re.compile(r"/fs\d+/(brands|marcas|marken)/"))
                     if not a.find_parent(["nav", "header", "footer"])), None)
     if brand_a:
         mod.brand = re.sub(r"^[\d\s.,]+mods?\s+", "", _clean(brand_a.get_text()), flags=re.I) or None
@@ -285,28 +291,38 @@ def keyword_hits(keyword: str, haystack: str) -> bool:
     return re.search(rf"\b{kw}(e?s)?\b", haystack) is not None
 
 
-def route(mod: Mod, cfg: dict) -> str:
+def route(mod: Mod, cfg: dict) -> str | None:
     """Retorna o NOME interno do canal (ex.: 'tratores').
 
     Testa primeiro só a subcategoria (a mais específica) e depois o caminho completo,
     assim "Maps & Buildings › Buildings" vai para fábricas e não para mapas.
     """
+    game = mod.game
     full = normalize(" ".join(mod.categories + mod.category_slugs))
     if mod.from_packs or keyword_hits("pack", full):
-        return cfg["canal_packs"]
+        return game.get("canal_packs") if channel_id(game.get("canal_packs"), game) else (
+            game.get("canal_padrao") or None)
     child = ""
     if mod.categories:
         last_slug = mod.category_slugs[-1].rsplit("/", 1)[-1] if mod.category_slugs else ""
         child = normalize(f"{mod.categories[-1]} {last_slug}")
     for haystack in filter(None, (child, full)):
         for rule in cfg["roteamento"]:
+            if not channel_id(rule["canal"], game):
+                continue  # este jogo não tem esse canal -> tenta a próxima regra
             if any(keyword_hits(k, haystack) for k in rule["palavras_chave"]):
                 return rule["canal"]
-    return cfg["canal_padrao"]
+    return game.get("canal_padrao") or None
 
 
-def channel_id(name: str, cfg: dict) -> str | None:
-    cid = str(cfg["canais"].get(name, "")).strip()
+def channel_id(name: str | None, scope: dict) -> str | None:
+    """Aceita o nome interno do canal (procura em scope['canais']) ou um ID numérico direto."""
+    if not name:
+        return None
+    name = str(name).strip()
+    if name.isdigit():
+        return name
+    cid = str(scope.get("canais", {}).get(name, "")).strip()
     return cid if cid.isdigit() else None
 
 
@@ -385,14 +401,14 @@ def verify_download(session, url: str | None, cfg: dict) -> Check:
     if bad:
         return Check(False, f"❌ .zip corrompido (falha em `{bad}`)", size_mb=size_mb, final_url=final)
     if any(n.lower().endswith("moddesc.xml") and n.count("/") == 0 for n in names):
-        return Check(True, "✅ .zip íntegro com `modDesc.xml` (pronto para o FS22)", size_mb=size_mb, final_url=final)
+        return Check(True, "✅ .zip íntegro com `modDesc.xml` (pronto para o jogo)", size_mb=size_mb, final_url=final)
     if any(n.lower().endswith(".zip") for n in names):
         return Check(True, "📦 .zip íntegro contendo outros .zip (provável pack — extraia antes de usar)",
                      size_mb=size_mb, final_url=final)
     if any(n.lower().endswith("moddesc.xml") for n in names):
         return Check(True, "⚠️ `modDesc.xml` está dentro de uma subpasta — reempacote antes de usar",
                      size_mb=size_mb, final_url=final)
-    return Check(False, "❌ .zip sem `modDesc.xml` (não é um mod FS22 válido)", size_mb=size_mb, final_url=final)
+    return Check(False, "❌ .zip sem `modDesc.xml` (não é um mod válido)", size_mb=size_mb, final_url=final)
 
 
 # --------------------------------------------------------------------------- #
@@ -404,7 +420,7 @@ def discord_post(token: str, cid: str, payload: dict) -> bool:
         return True
     url = f"{DISCORD_API}/channels/{cid}/messages"
     headers = {"Authorization": f"Bot {token}", "Content-Type": "application/json",
-               "User-Agent": "FS22ModMonitor (https://github.com, 1.0)"}
+               "User-Agent": "FSModMonitor (https://github.com, 1.0)"}
     for attempt in range(4):
         r = requests.post(url, headers=headers, json=payload, timeout=TIMEOUT)
         if r.status_code in (200, 201):
@@ -449,7 +465,7 @@ def build_embed(mod: Mod, channel_name: str, check: Check, cfg: dict) -> dict:
     embed = {
         "title": f"🚜 {mod.title}"[:256],
         "url": mod.url,
-        "description": "Novo mod de **Farming Simulator 22** publicado no KingMods!",
+        "description": f"Novo mod de **{mod.game.get('nome', 'Farming Simulator')}** publicado no KingMods!",
         "color": vis["cor_embed"] if check.ok and not check.external else vis["cor_embed_aviso"],
         "fields": fields,
         "footer": {"text": vis["rodape"]},
@@ -465,7 +481,7 @@ def send_alert(token: str, cfg: dict, state: dict, error: str) -> None:
     if time.time() - state.get("last_alert", 0) < cooldown:
         log("Alerta suprimido (cooldown ativo).")
         return
-    cid = channel_id(cfg["canal_alertas"], cfg)
+    cid = channel_id(cfg.get("canal_staff"), cfg)
     if not cid:
         log("Canal de alertas sem ID configurado.")
         return
@@ -474,7 +490,7 @@ def send_alert(token: str, cfg: dict, state: dict, error: str) -> None:
         run_url = (f"\n[Ver log da execução]({os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/"
                    f"{os.environ.get('GITHUB_REPOSITORY')}/actions/runs/{os.environ['GITHUB_RUN_ID']})")
     payload = {"embeds": [{
-        "title": "⚠️ Monitor FS22 — erro no scraper",
+        "title": "⚠️ Monitor de mods — erro no scraper",
         "description": ("O monitor do KingMods falhou. Pode ser mudança no HTML do site, bloqueio "
                         "temporário ou instabilidade.\n```" + error[:1500] + "```" + run_url),
         "color": 15158332,
@@ -489,13 +505,13 @@ def send_alert(token: str, cfg: dict, state: dict, error: str) -> None:
 # Aviso para a staff quando não há mods novos
 # --------------------------------------------------------------------------- #
 AVISOS_SEM_MODS = [
-    "Oi, pessoal! Dei uma passada no KingMods agora e não saiu nenhum mod novo de FS22 {periodo}, "
+    "Oi, pessoal! Dei uma passada no KingMods agora e não saiu nenhum mod novo de FS22/FS25 {periodo}, "
     "por isso não postei nada. Tá tudo rodando certinho — assim que aparecer algo eu mando. 👍",
-    "Só pra vocês ficarem sabendo: nada de mod novo de FS22 no KingMods {periodo}. "
+    "Só pra vocês ficarem sabendo: nada de mod novo de FS22/FS25 no KingMods {periodo}. "
     "Sigo de olho e posto assim que publicarem alguma coisa. 🚜",
-    "Tudo tranquilo por aqui! Conferi o KingMods e não teve mod novo de FS22 {periodo}, "
+    "Tudo tranquilo por aqui! Conferi o KingMods e não teve mod novo de FS22/FS25 {periodo}, "
     "então nenhum post foi feito. Continuo verificando a cada 15 minutos. ✅",
-    "Dia calmo no KingMods: nenhum mod novo de FS22 {periodo}. O monitor tá funcionando normal, "
+    "Dia calmo no KingMods: nenhum mod novo de FS22/FS25 {periodo}. O monitor tá funcionando normal, "
     "é só que ninguém publicou nada mesmo. 😄",
 ]
 
@@ -514,9 +530,9 @@ def maybe_heartbeat(token: str, cfg: dict, state: dict) -> None:
     hb = cfg.get("aviso_staff") or {}
     if not hb.get("ativo"):
         return
-    cid = str(hb.get("canal_id", "")).strip()
-    if not cid.isdigit():
-        log("Aviso para a staff ativo, mas 'aviso_staff.canal_id' não está configurado.")
+    cid = channel_id(cfg.get("canal_staff"), cfg)
+    if not cid:
+        log("Aviso para a staff ativo, mas 'canal_staff' não está configurado.")
         return
     now = time.time()
     if not state.get("last_post") and not state.get("last_heartbeat"):
@@ -535,6 +551,58 @@ def maybe_heartbeat(token: str, cfg: dict, state: dict) -> None:
 # --------------------------------------------------------------------------- #
 # Main
 # --------------------------------------------------------------------------- #
+def process_game(session, token: str, cfg: dict, state: dict, game: dict) -> tuple[int, int, int]:
+    """Processa um jogo. Retorna (novos_no_lote, enviados, erros)."""
+    limits = cfg["limites"]
+    tag = game["id"].upper()
+    posted = set(map(str, state["posted"]))
+    first_run = not any(k.startswith(f"{game['id']}:") for k in posted)
+
+    mods = list_mods(session, cfg, game)
+    if not mods:
+        raise RuntimeError(f"[{tag}] Nenhum mod encontrado nas páginas monitoradas — o HTML do site pode ter mudado.")
+
+    new = [m for m in mods if state_key(game, m.mod_id) not in posted]
+    log(f"[{tag}] {len(new)} mod(s) novo(s) de {len(mods)} listados.")
+
+    if first_run and limits.get("primeira_execucao_so_registrar", True):
+        state["posted"].extend(state_key(game, m.mod_id) for m in reversed(mods))
+        log(f"[{tag}] Primeira execução: mods atuais registrados sem postar. Os próximos serão enviados normalmente.")
+        state["last_heartbeat"] = time.time()  # começa a contar o tempo do aviso da staff a partir de agora
+        return 0, 0, 0
+
+    # Mais antigos primeiro, para a ordem no Discord ficar cronológica
+    batch = list(reversed(new))[-limits["max_mods_por_execucao"]:]
+    skipped = len(new) - len(batch)
+    if skipped:
+        log(f"[{tag}] {skipped} mod(s) acima do limite por execução foram marcados como vistos sem postar.")
+        state["posted"].extend(state_key(game, m.mod_id) for m in list(reversed(new))[:skipped])
+
+    errors = sent = 0
+    for mod in batch:
+        try:
+            parse_mod_page(session, mod, cfg["kingmods"]["base_url"])
+            ch_name = route(mod, cfg)
+            cid = channel_id(ch_name, game)
+            if not cid:
+                # Jogo sem canal para essa categoria (nem canal padrão): marca como visto e segue.
+                log(f"[{tag}] Sem canal para {mod.title!r} (cat={mod.categories}) — não postado.")
+                state["posted"].append(state_key(game, mod.mod_id))
+                continue
+            check = verify_download(session, mod.download_url, cfg)
+            log(f"[{tag}] → {mod.title!r} | cat={mod.categories} | canal={ch_name} | {check.status}")
+            if discord_post(token, cid, {"embeds": [build_embed(mod, ch_name, check, cfg)]}):
+                state["posted"].append(state_key(game, mod.mod_id))
+                sent += 1
+            else:
+                errors += 1
+        except Exception as e:
+            errors += 1
+            log(f"[{tag}] Erro processando {mod.url}: {type(e).__name__}: {e}")
+        time.sleep(limits["pausa_entre_mods_segundos"])
+    return len(batch), sent, errors
+
+
 def main() -> int:
     cfg = load_config()
     state = load_state()
@@ -544,72 +612,38 @@ def main() -> int:
         log("ERRO: variável DISCORD_BOT_TOKEN não definida (configure em GitHub > Settings > Secrets).")
         return 1
 
-    missing = [k for k in cfg["canais"] if not channel_id(k, cfg)]
-    if missing:
-        log(f"Aviso: canais sem ID configurado (serão redirecionados ao padrão): {', '.join(missing)}")
+    games = [g for g in cfg["jogos"] if g.get("ativo", True)]
+    for g in games:
+        missing = [k for k in g["canais"] if not channel_id(k, g)]
+        if missing:
+            log(f"[{g['id'].upper()}] Aviso: canais sem ID configurado: {', '.join(missing)}")
 
     session = make_session()
-    posted = set(map(str, state["posted"]))
-    first_run = not state["posted"]
-
-    try:
-        mods = list_mods(session, cfg)
-        if not mods:
-            raise RuntimeError("Nenhum mod encontrado nas páginas monitoradas — o HTML do site pode ter mudado.")
-    except Exception as e:
-        log(f"Falha crítica: {e}")
-        send_alert(token, cfg, state, f"{type(e).__name__}: {e}")
-        save_state(state, limits["max_registros_historico"])
-        return 1
-
-    new = [m for m in mods if m.mod_id not in posted]
-    log(f"{len(new)} mod(s) novo(s) de {len(mods)} listados.")
-
-    if first_run and limits.get("primeira_execucao_so_registrar", True):
-        state["posted"].extend(m.mod_id for m in reversed(mods))
-        save_state(state, limits["max_registros_historico"])
-        log("Primeira execução: mods atuais registrados sem postar. Os próximos serão enviados normalmente.")
-        return 0
-
-    # Mais antigos primeiro, para a ordem no Discord ficar cronológica
-    batch = list(reversed(new))[-limits["max_mods_por_execucao"]:]
-    skipped = len(new) - len(batch)
-    if skipped:
-        log(f"{skipped} mod(s) acima do limite por execução foram marcados como vistos sem postar.")
-        state["posted"].extend(m.mod_id for m in list(reversed(new))[:skipped])
-
-    errors = 0
-    sent = 0
-    for mod in batch:
+    total_batch = total_sent = total_errors = 0
+    failures = []
+    for game in games:
         try:
-            parse_mod_page(session, mod, cfg["kingmods"]["base_url"])
-            check = verify_download(session, mod.download_url, cfg)
-            ch_name = route(mod, cfg)
-            cid = channel_id(ch_name, cfg) or channel_id(cfg["canal_padrao"], cfg)
-            if not cid:
-                raise RuntimeError(f"Canal '{ch_name}' e canal padrão sem ID no config.json")
-            log(f"→ {mod.title!r} | cat={mod.categories} | canal={ch_name} | {check.status}")
-            if discord_post(token, cid, {"embeds": [build_embed(mod, ch_name, check, cfg)]}):
-                state["posted"].append(mod.mod_id)
-                sent += 1
-            else:
-                errors += 1
+            b, s_, e = process_game(session, token, cfg, state, game)
+            total_batch += b
+            total_sent += s_
+            total_errors += e
         except Exception as e:
-            errors += 1
-            log(f"Erro processando {mod.url}: {type(e).__name__}: {e}")
-        time.sleep(limits["pausa_entre_mods_segundos"])
+            log(f"[{game['id'].upper()}] Falha crítica: {e}")
+            failures.append(f"{game['id'].upper()}: {type(e).__name__}: {e}")
 
-    if batch and errors == len(batch):
-        send_alert(token, cfg, state, f"Todos os {errors} mods falharam nesta execução. Veja o log do Actions.")
+    if failures:
+        send_alert(token, cfg, state, "\n".join(failures))
+    elif total_batch and total_errors == total_batch:
+        send_alert(token, cfg, state, f"Todos os {total_errors} mods falharam nesta execução. Veja o log do Actions.")
 
-    if sent:
+    if total_sent:
         state["last_post"] = time.time()
-    elif not batch:
+    elif not total_batch and not failures and time.time() - state.get("last_heartbeat", 0) > 60:
         maybe_heartbeat(token, cfg, state)
 
     save_state(state, limits["max_registros_historico"])
-    log(f"Concluído: {len(batch) - errors} enviado(s), {errors} erro(s).")
-    return 0
+    log(f"Concluído: {total_sent} enviado(s), {total_errors} erro(s), {len(failures)} jogo(s) com falha.")
+    return 1 if failures and len(failures) == len(games) else 0
 
 
 if __name__ == "__main__":
