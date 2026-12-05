@@ -1,12 +1,12 @@
-# 🚜 Monitor de Mods FS22 → Discord
+# 🚜 Monitor de Mods FS22 + FS25 → Discord
 
-Verifica o **KingMods** a cada 15 minutos (via GitHub Actions, custo zero), detecta novos mods de **Farming Simulator 22**, testa o link de download e posta um embed no canal certo do Discord.
+Verifica o **KingMods** a cada 15 minutos (via GitHub Actions, custo zero), detecta novos mods de **Farming Simulator 22 e 25**, testa o link de download e posta um embed no canal certo do Discord.
 
 ```
 .
 ├── main.py                          # o monitor (não precisa mexer para uso normal)
-├── config.json                      # IDs dos canais + regras de categoria  ← edite aqui
-├── config.oficial.json              # mesma config com os IDs do Discord oficial
+├── config.json                      # jogos, IDs dos canais (Comunidade Manzano) + regras  ← edite aqui
+├── config.oficial.json              # (antigo, formato só-FS22 do servidor de teste — não é mais usado)
 ├── posted_mods.json                 # histórico (atualizado sozinho pelo Actions)
 ├── requirements.txt
 └── .github/workflows/monitor_fs22.yml
@@ -34,13 +34,14 @@ Verifica o **KingMods** a cada 15 minutos (via GitHub Actions, custo zero), dete
 
 > Canal sem ID → os mods dessa categoria vão para `outros-mods-fs22` (e o log avisa).
 
-### Trocar do servidor de teste para o oficial
+### Estrutura do config.json (FS22 + FS25)
 
-Hoje o `config.json` aponta para o servidor de teste e posta até 5 mods já na 1ª execução. Quando o teste der certo:
-
-1. Apague o `config.json` e renomeie `config.oficial.json` para `config.json` (pelo GitHub: abra o arquivo → lápis → mude o nome).
-2. Esvazie o histórico: deixe o `posted_mods.json` como `{"posted": [], "last_alert": 0}`. Assim a 1ª execução no oficial só registra os mods atuais, sem inundar o servidor.
-3. Adicione o bot ao servidor oficial (mesmo link de convite do OAuth2).
+- `canal_staff`: ID do canal da staff (aviso de "sem mods novos" e alertas de erro).
+- `jogos`: um bloco por jogo (`fs22`, `fs25`), cada um com suas páginas do KingMods, seus IDs de canal,
+  `canal_padrao` (mods que não bateram em nenhuma regra) e `canal_packs`. Vazio = não posta, só registra no log.
+- `roteamento`: regras compartilhadas. Se o jogo não tem o canal da regra, o bot tenta a próxima.
+- Para adicionar outro jogo (ex.: FS19), copie um bloco de `jogos` e troque `id`, `nome`, URLs e IDs.
+- Na 1ª execução de cada jogo, os mods atuais só são registrados (sem flood). O histórico guarda chaves como `fs25:85360`.
 
 ## 3. Configurar no GitHub
 
@@ -67,7 +68,7 @@ O agendador do GitHub (`schedule`) atrasa muito ou simplesmente não dispara em 
    - *Repository access*: **Only select repositories** → `fs-mod-monitor`
    - *Permissions → Actions*: **Read and write** · Validade: 1 ano (anote para renovar)
 2. Em <https://cron-job.org> → **Create cronjob**:
-   - URL: `https://api.github.com/repos/Schiferr/fs-mod-monitor/actions/workflows/monitor_fs22.yml/dispatches`
+   - URL: `https://api.github.com/repos/Veronesiii/fs-mod-monitor/actions/workflows/monitor_fs22.yml/dispatches`
    - Schedule: a cada 15 minutos
    - *Advanced* → Method **POST**, body `{"ref":"main"}`, headers:
      - `Authorization: Bearer <token>`
@@ -78,7 +79,7 @@ O agendador do GitHub (`schedule`) atrasa muito ou simplesmente não dispara em 
 
 ## 3.2 Aviso para a staff
 
-Se o bot passar `intervalo_horas` (padrão 6 h) sem achar mod novo, ele manda uma mensagem curta e amigável no canal da staff dizendo que está tudo funcionando e que nada foi postado porque não saiu mod novo. Configure o ID em `"aviso_staff" → "canal_id"` no `config.json` (`"ativo": false` desliga).
+Se o bot passar `intervalo_horas` (padrão 6 h) sem achar mod novo, ele manda uma mensagem curta e amigável no canal da staff dizendo que está tudo funcionando e que nada foi postado porque não saiu mod novo. O ID fica em `"canal_staff"` no `config.json` (`"aviso_staff": {"ativo": false}` desliga).
 
 O `posted_mods.json` agora só é regravado (e commitado) quando algo muda, então o histórico de commits não enche mais a cada execução.
 
@@ -89,7 +90,7 @@ O script lê a categoria do mod no site (ex.: `Harvesters › Cutters`) e percor
 - A subcategoria é testada antes da categoria-mãe.
 - Maiúsculas, acentos, hífens e plural são ignorados (`tractor` também pega `Tractors`).
 - Mods da página de Packs (ou com “pack” na categoria) → `pack-de-mods`.
-- Nada bateu → `outros-mods-fs22`.
+- Nada bateu → `canal_padrao` do jogo (FS22: `outros-mods-fs22`; FS25: não posta).
 
 **Exemplo:** para mandar *Slurry Tanks* para fertilizantes, tire `"slurry"` da regra `implementos` e coloque na regra `tec-fertilizantes`.
 
@@ -108,7 +109,7 @@ A lista de hosts externos fica em `"hosts_externos"` no `config.json`.
 
 ## 6. Se o site mudar (manutenção)
 
-- Se o scraper parar de achar mods, o bot manda um **alerta em `outros-mods-fs22`** (no máximo 1 a cada 6 h) com link para o log.
+- Se o scraper parar de achar mods, o bot manda um **alerta no canal da staff** (no máximo 1 a cada 6 h) com link para o log.
 - Verifique primeiro as URLs em `"paginas_monitoradas"` (abra no navegador e veja se ainda listam os mods mais novos).
 - Se os links de mod mudarem de formato, ajuste `"padrao_link_mod"` (regex; o 1º grupo precisa ser o ID numérico).
 - Teste local:
